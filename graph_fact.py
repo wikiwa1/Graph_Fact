@@ -12,25 +12,10 @@ A = np.array([
     [0,0,0,0,0,1,0,1],
 ], dtype=int) # Our 4-star
 
-A1 = np.array([
-    [1,0,1,0,0,0,0,0],
-    [0,1,0,1,0,0,0,0],
-    [0,0,1,1,0,0,0,0], #A special splitting of the degree 4 vertex happens here
-    [0,0,0,0,1,1,0,0], #It splits the row .. 0 0 1 1 1 1 0 0 .. to
-    [0,0,0,0,1,0,1,0], # .. 0 0 1 1 0 0 0 0 ..
-    [0,0,0,0,0,1,0,1], # .. 0 0 0 0 1 1 0 0 ..
-], dtype=int)
-
-#E is the graph that implements this splitting
-E = np.array([
-    [1,0,0,0,0,0],
-    [0,1,0,0,0,0],
-    [0,0,1,1,0,0],
-    [0,0,0,0,1,0],
-    [0,0,0,0,0,1],
-], dtype=int)
-
-input = [[A],[E,A1]] # [E,A1] covers a special splitting of the degree 4 vertex not considered by our algorithm
+# Fact() now peels off every possible building block (any splitting of a row or column into two
+# parts, and merges of equal rows/columns), so the special [E, A1] input used before (2+2 splitting
+# of the degree 4 vertex) is no longer needed.
+input = [[A]]
 
 print("Starting... \n")
 t0 = time.perf_counter()

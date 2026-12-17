@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import List, Tuple
+import itertools
 import numpy as np
 
 Array = np.ndarray
@@ -223,6 +224,61 @@ def all_building_blocks(L: MatrixList) -> bool:
 def deep_copy_matrix_list(L: MatrixList) -> MatrixList:
     return [[A.copy() for A in lst] for lst in L]
 
+def two_part_splits(support):
+    """All unordered splittings of a list of indices into two nonempty parts."""
+    support = list(support)
+    first, rest = support[0], support[1:]
+    out = []
+    for k in range(len(rest)):  # k < len(rest) keeps the second part nonempty
+        for S in itertools.combinations(rest, k):
+            P1 = [first] + list(S)
+            P2 = [x for x in rest if x not in S]
+            out.append((P1, P2))
+    return out
+
+def peel_building_block(A: Array):
+    """
+    Yield (side, B, A') with B a building block and A = B A' (side 'left') or A = A' B
+    (side 'right'), A' having no zero rows or columns.  Since A is 0/1, these are all of them.
+    """
+    m, n = A.shape
+    # left split: B is m x (m+1), row r of B has two 1s
+    for r in range(m):
+        supp = np.nonzero(A[r, :])[0]
+        if len(supp) < 2:
+            continue
+        for P1, P2 in two_part_splits(supp):
+            r1 = np.zeros(n, dtype=int); r1[P1] = 1
+            r2 = np.zeros(n, dtype=int); r2[P2] = 1
+            A_prime = np.vstack([A[:r], r1, r2, A[r+1:]])
+            B = np.insert(np.eye(m, dtype=int), r, np.eye(m, dtype=int)[:, r], axis=1)
+            yield 'left', B, A_prime
+    # left merge: B is m x (m-1), one column of B has two 1s (rows r1 < r2 of A are equal)
+    for r1, r2 in itertools.combinations(range(m), 2):
+        if np.array_equal(A[r1], A[r2]):
+            A_prime = np.delete(A, r2, axis=0)
+            B = np.delete(np.eye(m, dtype=int), r2, axis=1)
+            B[r2, r1] = 1
+            yield 'left', B, A_prime
+    # right merge: B is (n+1) x n, column c of B has two 1s
+    for c in range(n):
+        supp = np.nonzero(A[:, c])[0]
+        if len(supp) < 2:
+            continue
+        for P1, P2 in two_part_splits(supp):
+            c1 = np.zeros(m, dtype=int); c1[P1] = 1
+            c2 = np.zeros(m, dtype=int); c2[P2] = 1
+            A_prime = np.hstack([A[:, :c], c1[:, None], c2[:, None], A[:, c+1:]])
+            B = np.insert(np.eye(n, dtype=int), c, np.eye(n, dtype=int)[c, :], axis=0)
+            yield 'right', B, A_prime
+    # right split: B is (n-1) x n, one row of B has two 1s (columns c1 < c2 of A are equal)
+    for c1, c2 in itertools.combinations(range(n), 2):
+        if np.array_equal(A[:, c1], A[:, c2]):
+            A_prime = np.delete(A, c2, axis=1)
+            B = np.delete(np.eye(n, dtype=int), c2, axis=0)
+            B[c1, c2] = 1
+            yield 'right', B, A_prime
+
 def Fact(L: MatrixList) -> MatrixList:
     """
     Recursive procedure per the spec.
@@ -246,33 +302,20 @@ def Fact(L: MatrixList) -> MatrixList:
             if is_building_block(A_s):
                 continue
 
-            m, n = A_s.shape
-
-            # --- Column branch: columns with > 2 ones ---
-            for c in violating_cols(A_s):
-                # for each i with A_s[i, c] != 0
-                rows_with_one = np.nonzero(A_s[:, c] != 0)[0]
-                # Build F: (n+1) x n identity with duplicated i-th row
-                F = np.eye(n, dtype=int)
-                F = np.insert(F, c, F[c, :], axis=0)  # duplicate row i
-                for i in rows_with_one:
-                    A_prime = split_column(A_s, c, int(i))
-                    # Append {A_1,...,A_{s-1}, A'_s, E, A_{s+1},...,A_k}
-                    new_list = [M.copy() for M in lst[:s]] + [A_prime, F] + [M.copy() for M in lst[s+1:]]
-                    L1.append(new_list)
-
-            # --- Row branch: rows with > 2 ones ---
-            for r in violating_rows(A_s):
-                # for each j with A_s[r, j] != 0
-                cols_with_one = np.nonzero(A_s[r, :] != 0)[0]
-                # Build E: m x (m+1) by duplicating column j of I_m
-                E = np.eye(m, dtype=int)
-                E = np.insert(E, r , E[:, r], axis=1)  # duplicate column j
-                for j in cols_with_one:
-                    A_prime = split_row(A_s, r, int(j))
-                    # Append {A_1,...,A_{s-1}, E, A'_s, A_{s+1},...,A_k}
-                    new_list = [M.copy() for M in lst[:s]] + [E, A_prime] + [M.copy() for M in lst[s+1:]]
-                    L1.append(new_list)
+            # Every way of writing A_s = B A' or A_s = A' B with B a building block.
+            # There are exactly four kinds (see peel_building_block):
+            #   left split   (row of A_s split into two rows with disjoint supports),
+            #   left merge   (two equal rows of A_s),
+            #   right split  (two equal columns of A_s),
+            #   right merge  (column of A_s split into two columns with disjoint supports).
+            # The original version only had the first and last kinds, and only split off a
+            # single entry; it therefore missed chains (and factorizations G = G1 G2).
+            for side, B, A_prime in peel_building_block(A_s):
+                if side == 'left':
+                    new_list = [M.copy() for M in lst[:s]] + [B, A_prime] + [M.copy() for M in lst[s+1:]]
+                else:
+                    new_list = [M.copy() for M in lst[:s]] + [A_prime, B] + [M.copy() for M in lst[s+1:]]
+                L1.append(new_list)
 
             # We expand only the first non-building A_s in this list for this layer,
             # mirroring the “for each A_s in l that is not a building block” but
